@@ -152,6 +152,17 @@
     margin-top:4px;cursor:pointer;text-decoration:underline;text-underline-offset:3px;
   }
   .settings-link:hover{color:var(--gold);}
+
+  /* 休みスイッチ */
+  .off-toggle{
+    display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);
+    background:transparent;border:1px solid var(--line);border-radius:20px;
+    padding:5px 12px;cursor:pointer;font-family:inherit;
+  }
+  .off-toggle.on{background:rgba(107,133,96,0.10);border-color:var(--gold);color:var(--gold);font-weight:700;}
+  .habit-item.disabled{opacity:0.45;cursor:default;background:var(--bg-deep);}
+  .habit-item.disabled .habit-check{border-style:dashed;}
+  .off-note{font-size:11.5px;color:var(--ink-soft);margin-top:10px;line-height:1.6;}
 </style>
 </head>
 <body>
@@ -182,12 +193,13 @@
   <div id="main">
     <div class="today-bar">
       <span class="today-date" id="todayDate"></span>
-     
+      <button class="off-toggle" id="offToggle" type="button"></button>
     </div>
 
     <div class="card">
       <div class="card-label">今日の習慣</div>
       <div class="habit-list" id="habitList"></div>
+      <p class="off-note" id="offNote" style="display:none;"></p>
     </div>
 
     <div class="card">
@@ -216,12 +228,96 @@
 
 <script>
 const STORAGE_KEY = 'nyannichi_code';
-let state = { code: '', habits: [], records: {} };
+// weekdayOnly: 「休みの日は対象外」にする習慣名の配列
+let state = { code: '', habits: [], records: {}, weekdayOnly: [] };
 let editingHabits = [];
 
 function todayStr(){
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+
+// ===== 休みの判定（日曜・祝日は自動、手動で上書き可） =====
+const _holCache = {};
+function _key(y, m, d){
+  return y + '-' + String(m).padStart(2,'0') + '-' + String(d).padStart(2,'0');
+}
+function _nthMonday(y, m, n){
+  const dow = new Date(y, m-1, 1).getDay();
+  const first = 1 + ((1 - dow + 7) % 7);
+  return first + 7 * (n - 1);
+}
+function holidaysOf(y){
+  const set = new Set();
+  const add = (m, d) => set.add(_key(y, m, d));
+  const spring = Math.floor(20.8431 + 0.242194 * (y - 1980)) - Math.floor((y - 1980) / 4);
+  const autumn = Math.floor(23.2488 + 0.242194 * (y - 1980)) - Math.floor((y - 1980) / 4);
+  add(1, 1);                       // 元日
+  add(1, _nthMonday(y, 1, 2));     // 成人の日
+  add(2, 11);                      // 建国記念の日
+  add(2, 23);                      // 天皇誕生日
+  add(3, spring);                  // 春分の日
+  add(4, 29);                      // 昭和の日
+  add(5, 3); add(5, 4); add(5, 5); // 憲法記念日・みどりの日・こどもの日
+  add(7, _nthMonday(y, 7, 3));     // 海の日
+  add(8, 11);                      // 山の日
+  add(9, _nthMonday(y, 9, 3));     // 敬老の日
+  add(9, autumn);                  // 秋分の日
+  add(10, _nthMonday(y, 10, 2));   // スポーツの日
+  add(11, 3);                      // 文化の日
+  add(11, 23);                     // 勤労感謝の日
+
+  // 振替休日：祝日が日曜なら、次の「祝日でない日」が休み
+  [...set].sort().forEach(k => {
+    const [yy, mm, dd] = k.split('-').map(Number);
+    if (new Date(yy, mm-1, dd).getDay() !== 0) return;
+    const d = new Date(yy, mm-1, dd + 1);
+    while (set.has(_key(d.getFullYear(), d.getMonth()+1, d.getDate()))) d.setDate(d.getDate() + 1);
+    set.add(_key(d.getFullYear(), d.getMonth()+1, d.getDate()));
+  });
+
+  // 国民の休日：前後が祝日にはさまれた平日（日曜は除く）
+  for (let d = new Date(y, 0, 2); d.getFullYear() === y; d.setDate(d.getDate() + 1)){
+    const k = _key(y, d.getMonth()+1, d.getDate());
+    if (set.has(k) || d.getDay() === 0) continue;
+    const prev = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+    const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+    if (set.has(_key(prev.getFullYear(), prev.getMonth()+1, prev.getDate())) &&
+        set.has(_key(next.getFullYear(), next.getMonth()+1, next.getDate()))) set.add(k);
+  }
+  return set;
+}
+function isHoliday(dateStr){
+  const y = Number(dateStr.slice(0, 4));
+  if (!_holCache[y]) _holCache[y] = holidaysOf(y);
+  return _holCache[y].has(dateStr);
+}
+// 戻り値: { off: 休みか, reason: 'manual' | 'sunday' | 'holiday' | '' }
+function offInfo(dateStr){
+  const rec = state.records[dateStr];
+  if (rec && typeof rec.off === 'boolean'){
+    return { off: rec.off, reason: rec.off ? 'manual' : '' };
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (new Date(y, m-1, d).getDay() === 0) return { off: true, reason: 'sunday' };
+  if (isHoliday(dateStr)) return { off: true, reason: 'holiday' };
+  return { off: false, reason: '' };
+}
+// その日に対象外になる習慣の集合
+function excludedHabits(dateStr){
+  return offInfo(dateStr).off ? new Set(state.weekdayOnly) : new Set();
+}
+function activeHabits(dateStr){
+  const ex = excludedHabits(dateStr);
+  return state.habits.filter(h => !ex.has(h));
+}
+// 保存データから state を作る（weekdayOnly が無い古いデータは「仕事」を初期値にする）
+function makeState(code, data){
+  const habits = data.habits || [];
+  const weekdayOnly = Array.isArray(data.weekdayOnly)
+    ? data.weekdayOnly
+    : (habits.includes('仕事') ? ['仕事'] : []);
+  return { code, habits, records: data.records || {}, weekdayOnly };
 }
 function todayLabel(){
   const d = new Date();
@@ -291,9 +387,9 @@ async function onStart(){
     // 既存データがあるか確認
     const existing = await fetchRecords(code);
     if (existing && existing.habits && existing.habits.length){
-      state = { code, habits: existing.habits, records: existing.records || {} };
+      state = makeState(code, existing);
     } else {
-      state = { code, habits, records: {} };
+      state = makeState(code, { habits, records: {} });
       await saveRecords();
     }
     localStorage.setItem(STORAGE_KEY, code);
@@ -309,7 +405,7 @@ async function loadAndEnter(code){
   try{
     const data = await fetchRecords(code);
     if (data && data.habits && data.habits.length){
-      state = { code, habits: data.habits, records: data.records || {} };
+      state = makeState(code, data);
       enterMain();
     }
   } catch(err){
@@ -322,6 +418,8 @@ function enterMain(){
   document.getElementById('onboarding').style.display = 'none';
   document.getElementById('main').classList.add('active');
   document.getElementById('todayDate').textContent = todayLabel();
+  document.getElementById('offToggle').onclick = onOffToggle;
+  renderOffToggle();
   renderHabitList();
   renderHistory();
   renderStreak();
@@ -339,16 +437,31 @@ function enterMain(){
 function renderHabitList(){
   const t = todayStr();
   const rec = state.records[t] || { checks: {} };
+  const excluded = excludedHabits(t);
   const list = document.getElementById('habitList');
   list.innerHTML = '';
   state.habits.forEach(h => {
-    const checked = !!rec.checks[h];
     const item = document.createElement('div');
-    item.className = 'habit-item' + (checked ? ' checked' : '');
-    item.innerHTML = `<div class="habit-check">${checked ? '✓' : ''}</div><div class="habit-name">${escapeHtml(h)}</div>`;
-    item.addEventListener('click', () => toggleHabit(h));
+    if (excluded.has(h)){
+      // 休みの日は対象外：グレーでチェック不可
+      item.className = 'habit-item disabled';
+      item.innerHTML = `<div class="habit-check"></div><div class="habit-name">${escapeHtml(h)}</div>`;
+    } else {
+      const checked = !!(rec.checks || {})[h];
+      item.className = 'habit-item' + (checked ? ' checked' : '');
+      item.innerHTML = `<div class="habit-check">${checked ? '✓' : ''}</div><div class="habit-name">${escapeHtml(h)}</div>`;
+      item.addEventListener('click', () => toggleHabit(h));
+    }
     list.appendChild(item);
   });
+
+  const note = document.getElementById('offNote');
+  if (excluded.size){
+    note.textContent = '今日は休みなので、' + [...excluded].filter(h => state.habits.includes(h)).map(h => '「' + h + '」').join('') + 'は対象外です。';
+    note.style.display = 'block';
+  } else {
+    note.style.display = 'none';
+  }
 }
 
 function toggleHabit(h){
@@ -356,6 +469,24 @@ function toggleHabit(h){
   if (!state.records[t]) state.records[t] = { checks: {}, diary: '', catComment: '' };
   state.records[t].checks[h] = !state.records[t].checks[h];
   renderHabitList();
+}
+
+// ===== 休みスイッチ =====
+function renderOffToggle(){
+  const btn = document.getElementById('offToggle');
+  const info = offInfo(todayStr());
+  const reasonLabel = { manual: '', sunday: '（日曜）', holiday: '（祝日）' }[info.reason] || '';
+  btn.classList.toggle('on', info.off);
+  btn.textContent = info.off ? '今日は休み' + reasonLabel : '休みにする';
+}
+
+function onOffToggle(){
+  const t = todayStr();
+  if (!state.records[t]) state.records[t] = { checks: {}, diary: '', catComment: '' };
+  state.records[t].off = !offInfo(t).off;
+  renderOffToggle();
+  renderHabitList();
+  renderHistory();
 }
 
 function calcStreak(){
@@ -389,8 +520,9 @@ function renderHistory(){
   }
   el.innerHTML = dates.map(d => {
     const rec = state.records[d];
-    const doneCount = Object.values(rec.checks || {}).filter(Boolean).length;
-    const total = state.habits.length;
+    const excluded = excludedHabits(d);
+    const doneCount = Object.entries(rec.checks || {}).filter(([h, v]) => v && !excluded.has(h)).length;
+    const total = state.habits.filter(h => !excluded.has(h)).length;
     return `<div class="history-item"><span class="history-date">${d}</span><span class="history-stat">${doneCount}/${total} 達成</span></div>`;
   }).join('');
 }
@@ -411,8 +543,9 @@ async function onRecord(){
 
   try{
     const checks = state.records[t].checks;
-    const doneList = state.habits.filter(h => checks[h]);
-    const notDoneList = state.habits.filter(h => !checks[h]);
+    const active = activeHabits(t);   // 休みの日に対象外の習慣は、猫のコメントにも渡さない
+    const doneList = active.filter(h => checks[h]);
+    const notDoneList = active.filter(h => !checks[h]);
     const streak = calcStreak();
 
     const comment = await fetchCatComment({
@@ -435,11 +568,18 @@ async function onRecord(){
 }
 
 function showHabitEditorFromMain(){
-  const newHabits = prompt('習慣をカンマ区切りで入力してください（例：水を飲む,早起き,運動）', state.habits.join(','));
-  if (newHabits === null) return;
-  const habits = newHabits.split(',').map(s => s.trim()).filter(Boolean);
+  // 「休みの日は対象外」の習慣は、名前の最後に * を付けて表す
+  const current = state.habits.map(h => state.weekdayOnly.includes(h) ? h + '*' : h).join(',');
+  const input = prompt(
+    '習慣をカンマ区切りで入力してください（例：水を飲む,仕事*,運動）\n休みの日は対象外にしたい習慣は、名前の最後に * を付けてください。',
+    current
+  );
+  if (input === null) return;
+  const items = input.split(',').map(s => s.trim()).filter(Boolean);
+  const habits = items.map(s => s.replace(/[*＊]+$/, '').trim()).filter(Boolean);
   if (habits.length === 0) return;
   state.habits = habits;
+  state.weekdayOnly = items.filter(s => /[*＊]$/.test(s)).map(s => s.replace(/[*＊]+$/, '').trim()).filter(Boolean);
   renderHabitList();
   renderHistory();
   saveRecords();
@@ -457,7 +597,7 @@ async function saveRecords(){
   const res = await fetch('/api/records', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ code: state.code, data: { habits: state.habits, records: state.records } })
+    body: JSON.stringify({ code: state.code, data: { habits: state.habits, records: state.records, weekdayOnly: state.weekdayOnly } })
   });
   if (!res.ok) throw new Error('保存に失敗しました');
 }
