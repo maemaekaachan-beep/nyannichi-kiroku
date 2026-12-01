@@ -215,6 +215,13 @@
       <div class="comment-text" id="commentText"></div>
     </div>
 
+    <div class="card" id="appendCard" style="display:none;">
+      <div class="card-label">ひとこと追記</div>
+      <textarea id="appendInput" placeholder="記録したあとに足したいことを一言"></textarea>
+      <button class="btn btn-ghost" id="appendBtn" type="button" style="margin-top:12px;margin-bottom:0;">＋ 追記する</button>
+      <div class="error-msg" id="appendError"></div>
+    </div>
+
     <div class="card">
       <div class="card-label">これまでの記録</div>
       <div class="history" id="historyList"><div class="empty">まだ記録がありません</div></div>
@@ -336,6 +343,7 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('startBtn').addEventListener('click', onStart);
   document.getElementById('addHabitBtn').addEventListener('click', () => addHabitRow(''));
   document.getElementById('recordBtn').addEventListener('click', onRecord);
+  document.getElementById('appendBtn').addEventListener('click', onAppend);
   document.getElementById('settingsLink').addEventListener('click', showHabitEditorFromMain);
 });
 
@@ -423,6 +431,7 @@ function enterMain(){
   renderHabitList();
   renderHistory();
   renderStreak();
+  renderAppend();
   const t = todayStr();
   const rec = state.records[t];
   if (rec){
@@ -559,8 +568,39 @@ async function onRecord(){
     await saveRecords();
     renderHistory();
     renderStreak();
+    renderAppend();
   } catch(err){
     commentCard.classList.remove('show');
+    errEl.textContent = 'エラーが発生しました：' + err.message;
+    errEl.classList.add('show');
+  }
+  btn.disabled = false;
+}
+
+// ===== 記録後の追記（AIコメントは出さず、ひとことだけ足す） =====
+function renderAppend(){
+  const rec = state.records[todayStr()];
+  document.getElementById('appendCard').style.display = (rec && rec.catComment) ? 'block' : 'none';
+}
+
+async function onAppend(){
+  const t = todayStr();
+  const rec = state.records[t];
+  const input = document.getElementById('appendInput');
+  const add = input.value.trim();
+  if (!rec || !add) return;
+  const btn = document.getElementById('appendBtn');
+  const errEl = document.getElementById('appendError');
+  errEl.classList.remove('show');
+  const prev = rec.diary || '';
+  rec.diary = prev ? prev + '\n' + add : add;
+  btn.disabled = true;
+  try{
+    await saveRecords();
+    document.getElementById('diaryInput').value = rec.diary;
+    input.value = '';
+  } catch(err){
+    rec.diary = prev;
     errEl.textContent = 'エラーが発生しました：' + err.message;
     errEl.classList.add('show');
   }
