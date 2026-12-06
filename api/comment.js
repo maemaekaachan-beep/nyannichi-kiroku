@@ -33,7 +33,7 @@ ${streak}日目
       },
       body: JSON.stringify({
         model: 'claude-sonnet-5-5',
-        max_tokens: 400,
+        max_tokens: 1500,
         messages: [{ role: 'user', content: prompt }],
       }),
     });
@@ -44,9 +44,12 @@ ${streak}日目
       return res.status(response.status).json({ error: data.error?.message || 'Anthropic API error' });
     }
 
-    let text = data.content?.[0]?.text || '';
-    text = text.replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
+    let text = (data.content || [])
+  .filter(b => b.type === 'text')
+  .map(b => b.text)
+  .join('');
 
+    text = text.replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim();
     if (!text) {
       return res.status(500).json({ error: 'コメントを生成できませんでした' });
     }
