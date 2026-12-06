@@ -557,18 +557,24 @@ async function onRecord(){
     const notDoneList = active.filter(h => !checks[h]);
     const streak = calcStreak();
 
-    const comment = await fetchCatComment({
-      done: doneList,
-      notDone: notDoneList,
-      diary: state.records[t].diary,
-      streak
-    });
-    state.records[t].catComment = comment;
-    commentText.textContent = comment;
     await saveRecords();
     renderHistory();
     renderStreak();
-    renderAppend();
+
+    try{
+      const comment = await fetchCatComment({
+        done: doneList,
+        notDone: notDoneList,
+        diary: state.records[t].diary,
+        streak
+      });
+      state.records[t].catComment = comment;
+      commentText.textContent = comment;
+      await saveRecords();
+      renderAppend();
+    } catch(e){
+      commentText.textContent = '今日は猫がお昼寝中にゃ…。記録は保存したよ。';
+    }
   } catch(err){
     commentCard.classList.remove('show');
     errEl.textContent = 'エラーが発生しました：' + err.message;
